@@ -1,0 +1,1663 @@
+% !TEX program = xelatex
+\documentclass[twocolumn]{article}
+\usepackage{ctex}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{geometry}
+\usepackage{fancyhdr}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{shapes,arrows,positioning}
+
+% --- 页面布局 ---
+\geometry{a4paper, left=2cm, right=2cm, top=2.5cm, bottom=2.5cm, columnsep=1cm}
+
+% --- 代码高亮配置 ---
+\definecolor{codegreen}{rgb}{0,0.6,0}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{backcolour}{rgb}{0.95,0.95,0.92}
+
+\lstdefinestyle{mystyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{magenta},
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=5pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=2,
+    columns=flexible,
+    literate={\_}{{\textunderscore}}1,
+    mathescape=false,
+    texcl=false
+}
+\lstset{style=mystyle}
+
+% --- 自定义 listings 语言 ---
+\lstdefinelanguage{flex}{
+    keywords={options, case-insensitive, noyywrap, yylineno, x, s},
+    sensitive=false,
+    morecomment=[l][\color{codegreen}]{//},
+    morecomment=[s][\color{codegreen}]{/*}{*/},
+    morecomment=[s][\color{codegreen}]{\%\{}{\%\}},
+    morestring=[b][\color{codepurple}]",
+    alsoletter={-,>},
+    morekeywords=[2]{BEGIN, ECHO, REJECT, yylval, yytext, yyleng, yylex, curr_lineno},
+}
+
+\lstdefinelanguage{cool}{
+    keywords={class, inherits, if, then, else, fi, while, loop, pool, let, in, case, of, esac, new, isvoid, not, true, false, Int, String, Bool, Object, SELF_TYPE, self},
+    sensitive=false,
+    morecomment=[l][\color{codegreen}]{--},
+    morecomment=[s][\color{codegreen}]{(*}{*)},
+    morestring=[b][\color{codepurple}]",
+}
+
+% --- 页眉页脚 ---
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{COOL 词法分析器实验报告}
+\fancyhead[R]{\thepage}
+\fancyfoot[C]{\small \copyright\ 2025}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+
+% --- 标题 ---
+\title{
+    \vspace{-1cm}
+    \textbf{COOL 语言词法分析器开发报告} \\
+    \large \texttt{Compiler Principle Assignment}
+}
+\author{
+    姓名: 冯俊阳、叶溢隆 \\
+    学号: 20238131050、20238131054 \\
+    班级: 23级大数据二班
+}
+\date{\today}
+
+% --- 文档开始 ---
+\begin{document}
+
+\maketitle
+\thispagestyle{fancy}
+
+\begin{abstract}
+本文档基于对 Flex 词法分析器生成工具原理的深入理解而完成。Flex 将用户定义的正则表达式规则转换为确定性有限自动机（DFA），通过最长匹配与规则优先级策略实现高效词法扫描。本文详细阐述了 Flex 的核心机制：从正则表达式到 NFA 的 Thompson 构造法，再到通过子集构造法生成 DFA，并进行最小化优化。利用状态机机制（如 \%x STRING）处理字符串与嵌套注释，实现了对复杂词法结构的精确识别。词法分析器正确区分关键字与标识符、处理转义字符，并具备完善的错误检测与恢复能力。通过基础测试与集成测试验证了其实现的正确性与健壮性。
+\end{abstract}
+
+\section{评分细则与报告要求}
+\label{sec:grading}
+本报告的最终得分将基于以下几个方面。请确保您的报告和代码完整覆盖了所有评分项。
+
+\textbf{特别说明：}
+\begin{itemize}
+    \item \textbf{Flex原理阐述}（20分）和\textbf{集成测试}（15分）是本次作业的重点，请务必认真完成
+    \item 代码查重将使用专业查重工具检测，查重率达到100\%及以上将导致整个报告得0分
+    \item 鼓励独立思考和原创性工作，可以参考资料但必须用自己的话表述
+    \item 教师主观评分（10分）将根据报告整体质量、理解深度、创新性等综合评定
+\end{itemize}
+
+\section{项目概述与环境}
+\subsection{项目目标}
+本次作业的目标是使用 Flex 为 COOL 语言设计并实现一个完整的词法分析器，能够将源代码准确转换为 Token 序列，并正确处理边界情况与词法错误。
+
+\subsection{开发环境}
+\subsubsection{硬件配置}
+\begin{itemize}
+    \item \textbf{CPU}: Intel Core i5-13500HX @2.50Ghz
+    \item \textbf{内存}: 16GB DDR4
+    \item \textbf{硬盘}: 1TB SSD
+\end{itemize}
+
+\subsubsection{软件环境}
+\begin{itemize}
+    \item \textbf{操作系统}: Ubuntu 22.04.3 LTS
+    \item \textbf{内核版本}: 5.15.167.4-microsoft-standard-WSL2
+    \item \textbf{Flex 版本}: flex 2.6.4
+    \item \textbf{G++ 版本}: g++ (Ubuntu 11.4.0-1ubuntu1) 11.4.0
+    \item \textbf{Make 版本}: GNU Make 4.3
+    \item \textbf{SPIM}: SPIM Version 6.5
+    \item \textbf{编辑器}: VIM 8.2
+\end{itemize}
+
+\subsubsection{项目目录结构}
+\begin{verbatim}
+/usr/class/assignments/PA2/
+├── cool.flex
+├── test.cl
+├── lexer
+├── cool-lex.cc
+├── Makefile
+└── ...
+\end{verbatim}
+
+\subsubsection{环境配置过程}
+\textbf{安装依赖包}
+\begin{lstlisting}
+sudo dpkg --add-architecture i386
+sudo apt update
+sudo apt install libc6:i386 lib32z1 zlib1g:i386 libncurses5:i386
+\end{lstlisting}
+
+\textbf{设置环境变量}
+\begin{lstlisting}
+export PATH=/usr/class/bin:$PATH
+export LD_LIBRARY_PATH=/usr/class/lib:$LD_LIBRARY_PATH
+\end{lstlisting}
+
+\textbf{创建符号链接}
+\begin{lstlisting}
+ln -sf /usr/class/bin/parser .
+ln -sf /usr/class/bin/semant .
+ln -sf /usr/class/bin/cgen .
+\end{lstlisting}
+
+\section{Flex词法分析器原理}
+\subsection{Flex工作流程}
+Flex 从 .flex 文件生成可执行词法分析器的完整流程如下：
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=1.2cm,
+    block/.style={rectangle, draw, text width=2.8cm, text centered, rounded corners, minimum height=1cm, font=\small},
+    line/.style={draw, -latex}
+]
+    \node [block] (flex) {Flex 解析 .flex 文件};
+    \node [block, below=of flex] (nfa) {正则表达式 → NFA};
+    \node [block, below=of nfa] (dfa) {NFA → DFA（子集构造）};
+    \node [block, below=of dfa] (min) {DFA 最小化};
+    \node [block, below=of min] (gen) {生成 C++ 源码（cool-lex.cc）};
+    \node [block, below=of gen] (comp) {编译链接生成 lexer};
+    \node [block, below=of comp] (run) {运行 lexer 扫描源码};
+
+    \path [line] (flex) -- (nfa);
+    \path [line] (nfa) -- (dfa);
+    \path [line] (dfa) -- (min);
+    \path [line] (min) -- (gen);
+    \path [line] (gen) -- (comp);
+    \path [line] (comp) -- (run);
+\end{tikzpicture}
+\caption{Flex 词法分析器完整工作流程}
+\label{fig:flex-flow}
+\end{figure}
+
+该流程体现了从高级正则表达式到高效状态机的自动化转换机制。
+
+\subsection{有限状态自动机（FSA）原理}
+\subsubsection{什么是有限状态自动机}
+有限状态自动机（FSA）是一种数学模型，用于描述系统在有限状态间的转移行为。形式化定义为五元组 $M=(Q, \Sigma, \delta, q_0, F)$，其中 $Q$ 为状态集，$\Sigma$ 为输入字母表，$\delta$ 为状态转移函数，$q_0$ 为初始状态，$F$ 为接受状态集。
+
+\subsubsection{NFA与DFA的区别}
+\begin{itemize}
+    \item \textbf{NFA}：允许同一输入对应多个转移或 $\epsilon$ 转移，非确定性强，实现灵活但效率低。
+    \item \textbf{DFA}：每个状态对每个输入有唯一转移，无 $\epsilon$ 边，执行效率高。
+\end{itemize}
+
+\textbf{DFA 比 NFA 更高效}，因其无需回溯或多路径探索，时间复杂度为 $O(n)$。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    state/.style={circle, draw, minimum size=0.8cm, font=\small}
+]
+    % NFA
+    \node[state] (q0) {$q_0$};
+    \node[state, right=of q0] (q1) {$q_1$};
+    \draw[->] (q0) -- node[above] {$[0-9]$} (q1);
+    \draw[->] (q1) edge[loop above] node {$[0-9]$} (q1);
+    \node[above=0.3cm of q0] {(a) NFA for [0-9]+};
+\end{tikzpicture}
+\label{fig:nfa-dfa}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    state/.style={circle, draw, minimum size=0.8cm, font=\small}
+]    
+    % DFA
+    \node[state, right=3cm of q1] (A) {$A$};
+    \node[state, right=of A] (B) {$B$};
+    \draw[->] (A) -- node[above] {$[0-9]$} (B);
+    \draw[->] (B) edge[loop above] node {$[0-9]$} (B);
+    \node[above=0.3cm of A] {(b) DFA for [0-9]+};
+\end{tikzpicture}
+\caption{NFA 与 DFA 对整数模式的识别对比}
+\label{fig:nfa-dfa}
+\end{figure}
+
+\subsubsection{Thompson构造法的基本规则}
+Flex 使用 Thompson 算法将正则表达式转换为 NFA：
+
+\begin{lstlisting}[language=C++, caption={Thompson 构造算法}]
+function BuildNFA(regexp):
+    if regexp is single char:
+        create two states with one edge
+    else if concatenation:
+        build NFA for left and right, connect with $\epsilon$
+    else if alternation:
+        create new start/end, connect both with $\epsilon$
+    else if repetition:
+        create loop with $\epsilon$ edges
+\end{lstlisting}
+
+\subsubsection{子集构造法（NFA → DFA）}
+使用子集构造法消除非确定性：
+
+\begin{lstlisting}[language=C++, caption={子集构造算法}]
+procedure SubsetConstruction(NFA):
+    Q_DFA ← {ε-closure(s0)}
+    while Q_DFA has unprocessed state T:
+        for each input symbol a ∈ Σ:
+            U ← ε-closure(move(T, a))
+            if U not in Q_DFA:
+                add U to Q_DFA
+            δ_DFA(T, a) ← U
+\end{lstlisting}
+
+\subsubsection{DFA 最小化过程}
+使用 Hopcroft 算法合并等价状态，减少状态数，提升执行效率。
+
+\subsection{模式匹配机制}
+\subsubsection{最长匹配原则}
+Flex 总是选择匹配字符数最多的规则。例如 "className" 匹配标识符而非 "class"。
+
+\subsubsection{规则优先级}
+若长度相同，则优先选择先定义的规则。因此关键字需置于标识符前。
+
+\subsubsection{二义性处理}
+例如：
+\begin{itemize}
+    \item 输入 "class"：关键字规则先定义，匹配 CLASS
+    \item 输入 "ifx"：标识符规则更长，匹配 OBJECTID
+\end{itemize}
+
+\subsubsection{关键变量作用}
+\begin{itemize}
+    \item \texttt{yytext}：当前匹配的字符串
+    \item \texttt{yyleng}：匹配长度
+    \item \texttt{yylval}：传递语义值
+\end{itemize}
+
+\subsubsection{输入缓冲区管理}
+Flex 使用智能缓冲机制，支持多文件输入、行号跟踪与错误恢复。
+
+\subsection{状态与状态转换}
+\subsubsection{状态类型}
+\begin{itemize}
+    \item \textbf{INITIAL}：起始状态
+    \item \textbf{\%x STRING}：独占状态，仅激活该状态规则
+    \item \textbf{\%s COMMENT}：包容状态，与 INITIAL 规则共存
+\end{itemize}
+
+\subsubsection{BEGIN()宏实现}
+\texttt{BEGIN(STRING)} 修改内部状态变量 \texttt{yy\_current\_state}，实现状态切换。
+
+\subsubsection{为什么需要状态机制}
+用于处理上下文相关结构，如字符串中的引号、注释中的嵌套。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    state/.style={circle, draw, minimum size=0.9cm, font=\small}
+]
+    \node[state] (init) {INITIAL};
+    \node[state, right=of init] (str) {STRING};
+    \node[state, below=of str] (esc) {ESCAPE};
+
+    \draw[->] (init) edge[bend left] node[above] {"} (str);
+    \draw[->] (str) edge[bend left] node[below] {"} (init);
+    \draw[->] (str) -- node[right] {\textbackslash} (esc);
+    \draw[->] (esc) -- node[right] {n,t,b,f} (str);
+    \draw[->] (esc) -- node[below] {其他} (str);
+\end{tikzpicture}
+\caption{STRING 状态机转换图}
+\label{fig:string-state}
+\end{figure}
+
+
+\section{实现细节}
+本节简要说明词法规则的实现思路。完整代码见附录。
+
+\subsection{关键字与标识符}
+
+\textbf{基本要求：}
+\begin{itemize}
+    \item 关键字（如class、if、while等）是大小写不敏感的
+    \item 布尔常量true和false的首字母必须小写
+    \item TYPE\_ID以大写字母开头，OBJECT\_ID以小写字母开头
+    \item 整数常量为数字序列
+\end{itemize}
+
+
+\textcolor{red}{%
+% TODO: 说明你如何实现关键字的大小写不敏感、如何区分两种标识符。
+% 特别说明：如何处理关键字与标识符的优先级问题。
+}
+\subsubsection{处理关键字大小写不敏感问题}
+\begin{lstlisting}
+/* 定义段 */
+CLASS        [cC][lL][aA][sS][sS]
+IF           [iI][fF]
+.... 其他关键字的正则表达式定义
+
+%%
+ /* 规则段 */
+{CLASS}      { return (CLASS); }
+{IF}         { return (IF); }
+.... 其他关键字匹配
+\end{lstlisting}
+通过枚举每个字母的大小写可能性，确保无论输入的关键字字母大小写如何组合，都能被匹配为对应的关键字 Token。
+
+\subsubsection{处理关键字与标识符的优先级问题}
+\begin{lstlisting}
+/* 定义段 */
+CLASS                   [cC][lL][aA][sS][sS]
+IF                      [iI][fF]
+...
+TYPEID                  [A-Z][a-zA-Z0-9_]*
+OBJECTID                [a-z][a-zA-Z0-9_]*
+....
+
+%%
+ /* 规则段 */
+ /* 关键字规则放在标识符规则之前 */
+{CLASS}      { return (CLASS); }
+{IF}         { return (IF); }
+.... 其他关键字匹配
+
+ /* 标识符规则放在关键字规则之后 */
+{TYPEID}     { return (TYPEID); }
+{OBJECTID}   { return (OBJECTID); } 
+\end{lstlisting}
+所有关键字规则必须放在标识符规则之前。Flex 会按规则出现的顺序匹配，因此即使标识符规则的正则模式理论上可覆盖关键字,也会因关键字规则先出现而被优先匹配。
+
+\subsection{字符串处理}
+
+\textbf{基本要求：}
+\begin{itemize}
+    \item 字符串以双引号开始和结束，不能跨行
+    \item 支持转义字符：\texttt{\textbackslash n}, \texttt{\textbackslash t}, \texttt{\textbackslash b}, \texttt{\textbackslash f}, \texttt{\textbackslash"}, \texttt{\textbackslash\textbackslash}
+    \item 最大长度1024字符，不能包含空字符
+    \item 需要使用Flex状态机（\texttt{\%x STRING}）处理
+\end{itemize}
+
+\textcolor{red}{%
+% TODO: 详细说明你的字符串状态机设计：
+% 1. 如何进入和退出STRING状态
+% 2. 如何处理各种转义字符
+% 3. 如何检测和报告错误（未闭合、过长、包含空字符、EOF等）
+% 4. 如何使用字符串缓冲区
+}
+\subsubsection{STRING状态的进入和退出}
+\noindent \textbf{状态进入}：仅当 Flex 匹配到字符串起始标记（双引号 \texttt{"}）时触发，具体实现代码如下：
+\begin{verbatim}
+"                   
+{
+    BEGIN(STRING); 
+    % 切换至 STRING 状态
+    string_buf_ptr = string_buf;  
+    % 缓冲区指针复位至起始位置
+}
+\end{verbatim}
+通过 \texttt{BEGIN(STRING)} 指令将词法分析器切换至字符串专属状态，并初始化缓冲区指针，为后续字符写入做准备。
+
+\noindent \textbf{状态退出}：包含三种场景，分别对应正常解析与异常处理：
+\begin{enumerate}
+    \item \textbf{正常退出}：在 \texttt{STRING} 状态下匹配到结束双引号（\texttt{"}），恢复初始状态并完成字符串存储：
+    \begin{verbatim}
+<STRING>"          
+{
+    BEGIN(INITIAL);         
+    % 返回到初始状态
+    *string_buf_ptr = '\0'; 
+    % 为缓冲区添加字符串终止符
+    % 长度校验通过后，将字符串存入字符串表
+    cool_yylval.symbol 
+    = stringtable.add_string(string_buf);
+    return STR_CONST;       
+    % 返回字符串常量 Token
+}
+    \end{verbatim}
+    
+    \item \textbf{异常退出（换行符）}：字符串不允许跨行，遇换行符则判定为未闭合错误：
+    \begin{verbatim}
+<STRING>\n              
+{
+    curr_lineno++;          
+    % 更新行号，便于错误定位
+    BEGIN(INITIAL);         
+    % 强制退出 STRING 状态
+    cool_yylval.error_msg = 
+    "Unterminated string constant";
+    return ERROR;           
+    % 返回错误 Token
+}
+    \end{verbatim}
+    
+    \item \textbf{异常退出（文件结束）}：文件提前结束导致字符串未闭合，触发 EOF 错误：
+    \begin{verbatim}
+<STRING><<EOF>>         
+{
+    BEGIN(INITIAL);         
+    % 强制退出 STRING 状态
+    cool_yylval.error_msg 
+    = "EOF in string constant";
+    return ERROR;           
+    % 返回错误 Token
+}
+    \end{verbatim}
+\end{enumerate}
+
+\subsubsection{转义字符处理}
+COOL 语言要求支持 6 种转义字符（\texttt{\textbackslash n}、\texttt{\textbackslash t}、\texttt{\textbackslash b}、\texttt{\textbackslash f}、\texttt{\textbackslash"}、\texttt{\textbackslash\textbackslash}），采用「精确匹配+通配兜底」的规则设计：
+
+\begin{enumerate}
+    \item \textbf{标准控制字符转义}：直接匹配转义序列，将对应的 ASCII 控制字符写入缓冲区：
+    \begin{verbatim}
+<STRING>\\n   { *string_buf_ptr++ = '\n'; }
+<STRING>\\t   { *string_buf_ptr++ = '\t'; }
+<STRING>\\b   { *string_buf_ptr++ = '\b'; }
+<STRING>\\f   { *string_buf_ptr++ = '\f'; }
+    \end{verbatim}
+    
+    \item \textbf{特殊字符转义}：通过通配规则 \texttt{\\.} 匹配双引号与反斜杠转义，提取转义后字符（\texttt{yytext[1]}）写入缓冲区：
+    \begin{verbatim}
+<STRING>\\.   { *string_buf_ptr++ = yytext[1]; }
+    \end{verbatim}
+    例如，输入 \texttt{\textbackslash"} 时，\texttt{yytext[1]} 为 \texttt{"}，直接写入缓冲区以保留双引号。
+\end{enumerate}
+
+\subsubsection{错误检测与报告机制}
+状态机设计覆盖 4 类核心错误场景，通过「实时校验+主动报错」确保解析健壮性：
+
+\begin{enumerate}
+    \item \textbf{字符串过长错误}:通过缓冲区指针偏移量计算当前长度,与最大限制对比:
+    \begin{verbatim}
+<STRING>.               
+{
+    if(string_buf_ptr - string_buf 
+    >= MAX_STR_CONST - 1){
+        cool_yylval.error_msg 
+        = "String constant too long";
+        BEGIN(INITIAL);     
+        % 退出状态，避免缓冲区溢出
+        return ERROR;
+    }
+}
+    \end{verbatim}
+    预留 1 个字节空间用于存储字符串终止符避免长度超限。
+
+    \item \textbf{包含空字符错误}:检测到空字符时，立即报错并终止解析：
+    \begin{verbatim}
+<STRING>.               {
+    if(yytext[0] == '\0'){
+        cool_yylval.error_msg 
+        = "String contains null character.";
+        BEGIN(INITIAL);
+        return ERROR;
+    }
+}
+    \end{verbatim}
+
+    \item \textbf{未闭合字符串错误}:「换行符」与「EOF」场景处理,通过设置错误信息返回具体错误原因。
+
+    \item \textbf{非法字符错误}：未匹配任何规则的字符通过默认规则捕获，返回错误 Token:
+    \begin{verbatim}
+.                       
+{
+    cool_yylval.error_msg = yytext;  
+    % 携带非法字符信息
+    return ERROR;
+}
+    \end{verbatim}
+\end{enumerate}
+
+\subsubsection{字符串缓冲区的使用方式}
+\label{subsec:string_buffer}
+
+采用「字符数组+指针」的缓冲区设计，实现高效的字符串存储与复用：
+
+\begin{enumerate}
+    \item \textbf{缓冲区定义}：通过全局数组作为存储载体，配合指针追踪当前写入位置：
+    \begin{verbatim}
+#define MAX_STR_CONST 1024  
+% 字符串最大长度（可配置）
+char string_buf[MAX_STR_CONST];  
+% 字符串存储缓冲区
+char *string_buf_ptr;            
+% 缓冲区写入指针
+    \end{verbatim}
+
+    \item \textbf{写入逻辑}：所有合法字符（包括转义后字符）均通过$string\_buf\_ptr++ = $字符写入缓冲区，指针自动后移，无需额外长度计数器,长度可通过$string\_buf\_ptr - string\_buf$计算）。
+
+    \item \textbf{缓冲区复用}：每次进入$STRING$状态时，通过$string\_buf\_ptr = string\_buf$将指针复位至缓冲区起始位置，覆盖旧数据，实现缓冲区重复利用，减少内存开销。
+
+    \item \textbf{字符串存储}：正常解析结束后，通过$stringtable.add\_string(string\_buf)$将缓冲区内容存入全局字符串表，返回符号引用$cool\_yylval.symbol$，便于语法分析阶段调用。
+\end{enumerate}
+
+\subsection{操作符与注释}
+
+\textbf{基本要求：}
+\begin{itemize}
+    \item 多字符操作符：\texttt{<-}、\texttt{<=}、\texttt{=>}
+    \item 单行注释：\texttt{--}到行尾
+    \item 多行注释：\texttt{(* *)}，支持嵌套
+    \item 忽略空白字符，换行时更新行号
+\end{itemize}
+
+\textcolor{red}{%
+% TODO: 说明你如何处理：
+% 1. 多字符操作符与单字符操作符的优先级
+% 2. 嵌套注释的实现（使用计数器跟踪嵌套层数）
+% 3. 行号的正确更新
+}
+针对COOL语言词法分析中的多字符运算符优先级、嵌套注释及行号更新问题，结合Flex规则设计了如下解决方案，具体实现与逻辑说明如下。
+
+\subsubsection{多字符操作符与单字符操作符的优先级处理}
+\label{subsec:operator_priority}
+
+Flex的词法匹配遵循「最长匹配优先」与「规则定义顺序优先」两大原则，基于此设计多字符与单字符操作符的优先级逻辑，确保多字符操作符不被拆分为单字符操作符。
+
+\textbf{规则定义策略}
+
+通过「多字符操作符规则前置」的方式，优先匹配复合操作符，再处理单字符操作符，核心实现代码如下：
+
+\begin{verbatim}
+/* 1. 先定义多字符操作符的宏与规则 */
+DARROW  "=>"   
+LE      "<="   
+ASSIGN  "<-"   
+
+/* 多字符操作符规则：优先匹配， */
+{DARROW}        { return (DARROW); }  
+{LE}            { return (LE);     }  
+{ASSIGN}        { return (ASSIGN); }  
+
+/* 2. 后定义单字符操作符规则 */
+"+"             { return '+'; }
+"-"             { return '-'; }
+"<"             { return '<'; }  
+"="             { return '='; }  
+":"             { return ':'; }  
+\end{verbatim}
+
+\subsubsection{嵌套注释的实现}
+
+COOL语言支持注释嵌套通过定义专属的$COMMENT$状态与「嵌套层数计数器」，实现注释的正确识别与状态切换，核心逻辑如下。
+
+\textbf{核心数据结构与状态定义}
+
+嵌套层数计数器：$int comment_level$，用于记录当前注释的嵌套深度，初始值为0。
+
+注释专属状态：通过 $\%x COMMENT$ 定义排他性状态，确保注释内的内容不被其他规则误匹配。
+
+\textbf{完整实现代码与逻辑说明}
+\begin{verbatim}
+/* 1. 单行注释,直接忽略 */
+"--".*    { /* 忽略单行注释，不处理行号*/ }
+
+/* 2. 进入嵌套注释：匹配注释起始标记 "(*" */
+"(*"                    
+{
+    BEGIN(COMMENT);          
+    % 切换至 COMMENT 状态，隔离其他规则
+    comment_level = 1;       
+    % 初始嵌套层数为1（第一层注释）
+}
+
+/* 3. COMMENT 状态内的规则：处理嵌套与退出 */
+<COMMENT>{
+    "(*"           { comment_level++; }  
+    % 遇到新的注释起始，层数+1
+    "*)"           {                     
+        % 遇到注释结束，层数-1
+        comment_level--;
+        % 层数归0 → 所有嵌套注释结束
+        if(comment_level == 0) {         
+            BEGIN(INITIAL);              
+            % 返回初始状态，恢复正常解析
+        }
+    }
+    <<EOF>>        
+    {   % 文件结束时仍在注释内 → 错误
+        cool_yylval.error_msg 
+        = "EOF in comment";
+        BEGIN(INITIAL);                  
+        % 强制退出 COMMENT 状态
+        return ERROR;                    
+        % 返回注释未闭合错误Token
+    }
+    \n   { curr_lineno++; }    
+    % 注释内换行 → 更新行号
+    .    { /* 忽略注释内的其他字符 */ }
+}
+
+/* 4. 单独的注释结束标记 */
+"*)"                    
+{
+    cool_yylval.error_msg = "Unmatched *)";  
+    % 无对应 "(*" 的 "*)"
+    return ERROR;
+}
+\end{verbatim}
+
+\textbf{嵌套处理关键逻辑}
+
+进入注释：首次匹配 "(*" 时$comment_level$ 设为1，进入 $COMMENT$ 状态。
+
+嵌套加深：在$COMMENT$ 状态内再次匹配 "(*" 时，$comment_level$ 自增（如从1→2），表示进入更深层注释。
+
+嵌套退出：匹配 "*)" 时，$comment_level$ 自减；仅当 $comment_level$ 归0时，才退出$COMMENT$状态，确保所有嵌套层级完全闭合。
+
+错误处理：针对「EOF在注释内」和「孤立的*)」两种错误场景，分别返回具体错误信息，提升调试便利性。
+
+
+\subsubsection{行号的正确更新}
+行号是词法分析的重要辅助信息（用于错误定位、语法分析调试），通过「全局行号变量+针对性换行规则」实现行号的精准更新，确保行号与源代码位置完全对应。
+
+\textbf{核心数据结构}
+
+定义全局行号变量 $int curr_lineno$，初始值设为1（源代码从第1行开始），用于记录当前解析的行号。
+
+\textbf{行号更新规则实现}
+
+行号更新覆盖「普通换行」「注释内换行」两种场景，核心代码如下：
+
+\begin{verbatim}
+/* 1. 普通换行,直接更新行号 */
+\n    { curr_lineno++; }
+
+/* 2. 注释内换行 */
+<COMMENT>\n  { curr_lineno++; }
+
+/* 3. 字符串内换行 */
+<STRING>\n              {
+    curr_lineno++;             
+    BEGIN(INITIAL);
+    cool_yylval.error_msg 
+    = "Unterminated string constant";
+    return ERROR;
+}
+\end{verbatim}
+
+\textbf{行号更新保障机制}
+ 
+全场景覆盖：无论是普通代码、注释还是字符串（错误场景）中的换行，均会触发$curr_lineno++$，确保行号不缺失。
+
+错误场景兼容：在字符串未闭合（遇换行报错）或注释内换行时，行号仍正常更新，避免后续解析的行号偏移（如报错后行号未更新导致后续错误定位错误）。
+
+独立性：行号更新规则独立于其他字符匹配规则（如操作符、标识符），仅通过换行符 $\\n$ 触发，逻辑清晰且无歧义。
+
+\subsubsection{错误处理}
+
+\textbf{需要检测的错误：}
+\begin{itemize}
+    \item 未闭合的字符串、字符串过长、字符串中的空字符
+    \item EOF在字符串或注释中
+    \item 未匹配的注释结束符$*)$
+    \item 源代码中的非法字符
+\end{itemize}
+
+\textcolor{red}{%
+% TODO: 说明你如何检测和报告各种错误，如何设置error\_msg，如何从错误中恢复。
+}
+\textbf{错误类型与检测方式}
+\label{subsec:error_detection}
+
+通过Flex规则的精准匹配，覆盖以下几类典型错误场景，确保所有异常均能被及时捕获：
+
+\begin{enumerate}
+    \item \textbf{字符串相关错误}：
+    \begin{itemize}
+        \item \textit{未闭合字符串}：在$STRING$状态下匹配到换行符，判定为字符串跨行未闭合。
+        \item \textit{EOF在字符串中}：在$STRING$状态下遇到文件结束符$<<EOF>>$），判定为字符串未闭合且文件提前结束。
+        \item \textit{字符串过长}：通过缓冲区指针偏移量$string\_buf\_ptr - string\_buf$检测长度，超过$MAX\_STR\_CONST - 1$时触发。
+        \item \textit{包含空字符}：在$STRING$状态下匹配到空字符$\\0$，判定为非法字符。
+    \end{itemize}
+
+    \item \textbf{注释相关错误}：
+    \begin{itemize}
+        \item \textit{EOF在注释中}：在$COMMENT$状态下遇到$<<EOF>>$，判定为嵌套注释未闭合。
+        \item \textit{孤立的注释结束符}：在初始状态$INITIAL$下匹配到$*)$，且无对应的$(*$，判定为不匹配的结束符。
+    \end{itemize}
+
+    \item \textbf{通用非法字符}：所有未匹配任何规则的字符（如未定义的符号、乱码），通过默认规则$.$捕获。
+\end{enumerate}
+
+
+\textbf{错误信息$error\_msg$的设置}
+\label{subsec:error_msg}
+
+通过全局变量$cool\_yylval.error\_msg$存储错误详情，针对不同错误类型设置明确的提示信息，便于后续调试与用户反馈，核心实现如下：
+
+\begin{verbatim}
+/* 字符串未闭合（换行触发） */
+<STRING>\n              
+{
+    curr_lineno++;
+    BEGIN(INITIAL);
+    cool_yylval.error_msg 
+    = "Unterminated string constant";
+    return ERROR;
+}
+
+/* 字符串中包含空字符 */
+<STRING>.               
+{
+    if(yytext[0] == '\0'){
+        cool_yylval.error_msg 
+        = "String contains null character.";
+        BEGIN(INITIAL);
+        return ERROR;
+    }
+}
+
+/* EOF在注释中 */
+<COMMENT><<EOF>>        
+{
+    cool_yylval.error_msg
+    = "EOF in comment";
+    BEGIN(INITIAL);
+    return ERROR;
+}
+
+/* 孤立的*) */
+"*)"                   
+{
+    cool_yylval.error_msg
+    = "Unmatched *)";
+    return ERROR;
+}
+
+/* 通用非法字符 */
+.                       {
+    cool_yylval.error_msg = yytext;
+    return ERROR;
+}
+\end{verbatim}
+
+\noindent \textbf{设计原则}：
+
+错误信息需精准定位问题（如“Unterminated string”明确指向未闭合字符串）；
+
+包含具体场景提示（如“EOF in comment”说明错误发生在注释内）；
+
+对非法字符直接携带字符内容$yytext$，便于用户快速定位源码错误。
+
+
+\textbf{错误恢复机制}
+\label{subsec:error_recovery}
+
+为避免单一错误导致词法分析器终止，通过“状态重置+流程续行”实现错误恢复，确保后续代码仍能被正常解析，核心策略如下：
+
+\begin{enumerate}
+    \item \textbf{强制状态重置}：无论何种错误，均通过$BEGIN(INITIAL)$将分析器重置为初始状态，避免错误状态扩散。例如：
+    \begin{verbatim}
+<STRING><<EOF>>         
+{
+    cool_yylval.error_msg 
+    = "EOF in string constant";
+    BEGIN(INITIAL);  
+    return ERROR;
+}
+    \end{verbatim}
+
+    \item \textbf{跳过错误字符}：对于非法字符（如默认规则匹配的字符），仅返回$ERROR$标记而不中断解析，后续字符继续被处理：
+    \begin{verbatim}
+.                       
+{
+    cool_yylval.error_msg = yytext;
+    return ERROR;  
+}
+    \end{verbatim}
+
+    \item \textbf{行号同步更新}：错误场景中若包含换行符（如字符串未闭合遇换行），仍执行$curr\_lineno++$，确保后续行号计数准确，避免因错误导致的行号偏移：
+    \begin{verbatim}
+<STRING>\n              
+{
+    curr_lineno++;  
+    BEGIN(INITIAL);
+    cool_yylval.error_msg 
+    = "Unterminated string constant";
+    return ERROR;
+}
+    \end{verbatim}
+\end{enumerate}
+
+\textbf{恢复效果}
+
+通过上述机制，词法分析器在遇到错误后不会终止运行，而是跳过错误部分并继续解析后续代码，同时保证行号、状态等关键信息的准确性，为后续语法分析提供相对完整的Token流。
+
+
+\textbf{总结}
+
+错误处理机制通过“精准检测+明确报告+安全恢复”三个层面，确保了词法分析器的健壮性。其中，$error\_msg$的详细信息为调试提供了直接线索，而状态重置与流程续行则保障了分析器在异常场景下的持续运行能力，符合编译器对容错性的基本要求。
+
+\section{测试与验证}
+为了验证词法分析器的正确性，我设计了多个测试用例，并使用了项目提供的测试工具。
+
+\subsection{基础功能测试}
+
+测试目标：验证关键字、标识符、常量、操作符的正确识别。
+
+\textcolor{red}{%
+% TODO: 编写测试文件test.cl，运行 ./lexer test.cl 或 make dotest，将输出贴在下方。
+}
+
+\textbf{测试用例}（test\_basic.cl）：
+\begin{lstlisting}[language=cool, caption={基础功能测试}]
+class Main {
+    x : Int <- 42;
+    flag : Bool <- true;
+    main() : Int { x };
+};
+\end{lstlisting}
+
+\textbf{测试命令：}
+\begin{verbatim}
+$ ./lexer test_basic.cl
+\end{verbatim}
+
+\textbf{实际输出结果：}
+\textcolor{red}{%
+% TODO: 将实际的lexer输出贴在这里，应该类似：
+}
+\begin{verbatim}
+#name "test_basic.cl"
+#1 CLASS
+#1 TYPEID Main
+#1 '{'
+#2 OBJECTID x
+#2 ':'
+#2 TYPEID Int
+#2 ASSIGN
+#2 INT_CONST 42
+#2 ';'
+#3 OBJECTID flag
+#3 ':'
+#3 TYPEID Bool
+#3 ASSIGN
+#3 BOOL_CONST true
+#3 ';'
+#4 OBJECTID main
+...
+\end{verbatim}
+
+\subsection{字符串与注释测试}
+
+测试目标：验证字符串转义字符、嵌套注释、各种错误检测。
+
+\textcolor{red}{%
+% TODO: 编写包含字符串和注释的测试文件，运行词法分析器，将输出贴在下方。
+}
+
+\textbf{测试用例}（test\_string.cl）：
+\begin{lstlisting}[language=cool, caption={字符串测试}]
+(* 测试注释 (* 嵌套注释 *) *)
+class Test {
+    str1 : String <- "Hello\nWorld";  -- 转义字符
+    str2 : String <- "Quote\"Test\"";
+};
+\end{lstlisting}
+
+\textbf{测试命令与输出：}
+\begin{verbatim}
+$ ./lexer test_string.cl
+\end{verbatim}
+
+\textcolor{red}{%
+% TODO: 贴上实际输出，验证：
+% 1. 注释被正确忽略
+% 2. 字符串正确识别，转义字符处理正确
+% 3. STR_CONST token包含转义后的内容
+}
+\begin{verbatim}
+#name "test_string.cl"
+#2 CLASS
+#2 TYPEID Test
+#2 '{'
+#3 OBJECTID str1
+#3 ':'
+#3 TYPEID String
+#3 ASSIGN
+#3 STR_CONST "Hello\nWorld"
+...
+\end{verbatim}
+
+\subsection{错误处理测试}
+
+测试目标：验证各种错误情况的检测和报告。
+
+\textcolor{red}{%
+% TODO: 测试各种错误情况，每个错误单独测试，展示错误输出。
+}
+
+\textbf{测试1：未闭合字符串}
+\begin{verbatim}
+测试代码：class Main { str : String <- "unclosed
+输出：#1 ERROR "Unterminated string constant"
+\end{verbatim}
+
+\textbf{测试2：未匹配的注释结束符}
+\begin{verbatim}
+测试代码：class Main { x : Int; *) }
+输出：#1 ERROR "Unmatched *)"
+\end{verbatim}
+
+\textbf{测试3：EOF在注释中}
+\begin{verbatim}
+测试代码：(* comment without closing
+输出：#1 ERROR "EOF in comment"
+\end{verbatim}
+
+%TODO:  其他内容
+
+\subsection{集成测试}
+
+\textbf{本部分占15分，是评分重点！}
+
+测试目标：验证词法分析器能与编译器其他阶段（语法分析、语义分析、代码生成）正确协作，最终生成可运行的MIPS汇编代码。
+
+\textcolor{red}{%
+% TODO: 编写多个完整的COOL程序，展示完整的编译和运行过程：
+% 1. 至少包含2-3个不同复杂度的测试程序
+% 2. 展示完整的编译命令和输出
+% 3. 展示SPIM运行结果
+% 4. 说明词法分析器在整个编译流程中的作用
+% 5. 如果遇到问题，说明如何调试和解决
+}
+
+\textbf{测试程序1}（hello.cl）：
+\begin{lstlisting}[language=cool, caption={集成测试程序}]
+class Main inherits IO {
+    main() : Object {
+        out_string("Hello, COOL!\n")
+    };
+};
+\end{lstlisting}
+
+\textbf{编译过程：}
+\begin{verbatim}
+$ ./mycoolc hello.cl
+\end{verbatim}
+
+\textcolor{red}{%
+% TODO: 如果编译成功，应该生成hello.s文件。贴出编译信息（如果有）。
+% 如果有警告或错误，说明问题并解决方案。
+}
+
+\textbf{运行结果：}
+\begin{verbatim}
+$ spim hello.s
+SPIM Version 8.0 of January 8, 2010
+Copyright 1990-2010, James R. Larus.
+All Rights Reserved.
+Loaded: /usr/class/lib/trap.handler
+Hello, COOL!
+COOL program successfully executed
+\end{verbatim}
+
+\textbf{测试程序2}（Queue.cl）：
+\begin{lstlisting}[language=cool, caption={集成测试程序}]
+(*
+    Queue.cl
+    一个用COOL语言实现的通用队列数据结构.
+    这个队列可以存储任何继承自Object的类型的元素
+    但为了简便, 主要关注Int和String
+*)
+
+(*
+    QueueNode 类
+    代表队列中的一个节点, 它包含一个数据项和指向下一个节点的指针(next).
+    这是一个典型的链表节点实现.
+*)
+class QueueNode inherits Object {
+    item: Object;           -- 节点存储的数据, 类型为Object使其通用
+    next: QueueNode;        -- 指向队列中的下一个节点
+
+    -- 初始化节点
+    init(i: Object, n: QueueNode): QueueNode {
+        {
+            item <- i;
+            next <- n;
+            self;
+        }
+    };
+
+    -- 返回节点的数据
+    getItem(): Object {
+        item
+    };
+
+    -- 返回下一个节点
+    getNext(): QueueNode {
+        next
+    };
+
+    -- 设置节点的next
+    setNext(n: QueueNode): QueueNode {
+        {
+            next <- n;
+            self;
+        }
+    };
+};
+
+(*
+    Queue类
+    实现了队列的核心功能, 内部使用QueueNode构成的链表来存储数据.
+    队头由属性  front'表示, 队尾由属性'rear'表示.
+*)
+class Queue inherits IO {
+    front: QueueNode;        -- 指向队头的节点, 如果队列为空, 则为void
+    rear: QueueNode;        -- 指向队尾的节点, 如果队列为空, 则为void
+
+    -- isEmpty(): 检查队列是否为空
+    --  front 和 rear 为 void, 则说明队列里没有节点
+    isEmpty(): Bool {
+        isvoid  front
+    };
+
+    -- enqueue(item): 将一个元素加入队尾
+    (*
+        创建一个新节点
+        判断队列是否为空
+        若为空,     front 和 rear 均设置为这个新节点
+        若不为空, 则将rear 节点的next设置为这个新节点, 然后将更新rear 为这个新节点
+    *)
+    enqueue(item: Object): SELF_TYPE {
+        {
+            let nullPointer: QueueNode in
+                let new_node: QueueNode <- (new QueueNode).init(item, nullPointer) in
+                    if isEmpty() then
+                        {
+                            front <- new_node;
+                            rear <- new_node;
+                        }
+                    else
+                        {
+                            rear.setNext(new_node);
+                            rear <- new_node;
+                        }
+                    fi;
+            self;
+        }
+    };
+
+    -- dequeue(): 移除并返回队首元素. 如果队列为空, 应特殊处理
+    (*
+        先判断队列是否是空队列
+        若为空队列则报错并中止程序
+        否则记录队首元素并  front更新  front.next, 最后返回记录的队首元素
+    *)
+    dequeue(): Object {
+        if isEmpty() then
+            {
+                out_string("Error: 从一个空队列中出队\n");
+                abort();
+                new Object;         -- abort()会中止程序, 这行是为了让类型检查器满意
+            }
+        else
+            let item_to_return: Object <-   front.getItem() in
+                {
+                    front <- front.getNext();
+                    -- 若队列中仅有一个元素, 出队后front 指向 void, rear 指向原节点
+                    -- 此时应将 rear 同步设置为 void
+                    if isvoid front then    
+                        rear <- front
+                    else
+                        rear <- rear
+                    fi;
+                    item_to_return;
+                }
+        fi
+    };
+
+    -- front(): 返回队首元素, 但不移除它
+    -- 如果队列为空, 则中止程序并报错
+    front(): Object {
+        if isEmpty() then
+            {
+                out_string("Error: 从空队列中取头节点\n");
+                abort();
+                new Object;         -- abort()会中止程序, 这行是为了让类型检查器满意
+            }
+        else
+            front.getItem()
+        fi
+    };
+
+    -- print(): 打印队列内所有元素
+    -- 使用一个循环遍历所有节点, 并根据类型打印
+    print(): SELF_TYPE {
+        {
+            if isEmpty() then
+                out_string("Queue is empty.\n")
+            else
+                {
+                    out_string("---- front of Queue ---- \n");
+                    let current: QueueNode <-   front in
+                        -- 使用循环遍历链表
+                        while not (isvoid current) loop
+                            {
+                                -- 使用case语句判断元素的具体类型, 并调用合适的输出方法
+                                case current.getItem() of
+                                    s: String => { out_string(s); out_string("\n"); };
+                                    i: Int => { out_int(i); out_string("\n"); };
+                                    o: Object => out_string("Unprintable Object\n");
+                                esac;
+                                current <- current.getNext();
+                            }
+                        pool;
+                        out_string("---- rear of Queue ----\n");
+                }
+            fi;
+            self;   -- self 作为整个块的返回值, 类型为 SELF_TYPE, 符合方法要求
+        }
+    };
+};
+
+(*
+    Main 类
+    用于测试实现的Queue
+*)
+class Main inherits IO {
+    main(): Object {
+        let my_queue: Queue <- new Queue in
+        {
+            out_string("=== Queue Tests Start ===\n\n");
+
+            out_string("1) 初始为空检查\n");
+            if my_queue.isEmpty() then 
+                out_string("Empty: Yes\n")
+            else 
+                out_string("Empty: No\n") 
+            fi;
+            out_string("\n");
+
+            out_string("2) 入队 1..5\n");
+            my_queue.enqueue(1); my_queue.enqueue(2); my_queue.enqueue(3); my_queue.enqueue(4); my_queue.enqueue(5);
+            my_queue.print(); 
+            out_string("\n");
+
+            out_string("3) 出队两次并打印返回值\n");
+            let d1: Object <- my_queue.dequeue() in
+                case d1 of
+                    i: Int => { out_int(i); out_string("\n"); };
+                    s: String => { out_string(s); out_string("\n"); };
+                    o: Object => out_string("Unprintable\n");
+                esac;
+            let d2: Object <- my_queue.dequeue() in
+                case d2 of
+                    i: Int => { out_int(i); out_string("\n"); };
+                    s: String => { out_string(s); out_string("\n"); };
+                    o: Object => out_string("Unprintable\n");
+                esac;
+            out_string("打印剩余元素:\n");
+            my_queue.print();
+            out_string("\n");
+
+            out_string("4) 交错入队/出队 (enqueue A,B; dequeue; enqueue C)\n");
+            my_queue.enqueue("A"); 
+            my_queue.enqueue("B");
+            my_queue.print();
+            let d3: Object <- my_queue.dequeue() in
+                case d3 of
+                    s: String => { out_string("Dequeued: "); out_string(s); out_string("\n"); };
+                    i: Int => { out_string("Dequeued Int: "); out_int(i); out_string("\n"); };
+                    o: Object => out_string("Dequeued Unprintable\n");
+                esac;
+            my_queue.enqueue("C");
+            my_queue.print();
+            out_string("\n");
+
+            out_string("5) 混合类型与不可打印对象\n");
+            my_queue.enqueue("end"); 
+            my_queue.enqueue(999);
+            my_queue.enqueue(new Object);
+            my_queue.print(); 
+            out_string("\n");
+
+            out_string("6) 批量入队 10..1\n");
+            let i: Int <- 10 in
+                    while 0 < i loop
+                        {
+                            my_queue.enqueue(i);
+                            i <- i - 1;
+                        }
+                    pool;
+            my_queue.print();
+            out_string("\n");
+
+            out_string("=== Queue Tests End ===\n");
+            new Object;
+        }
+    };
+};
+\end{lstlisting}
+
+\textbf{编译过程：}
+\begin{verbatim}
+$ ./mycoolc Queue.cl
+\end{verbatim}
+
+\textcolor{red}{%
+% TODO: 如果编译成功，应该生成Queue.s文件。贴出编译信息（如果有）。
+% 如果有警告或错误，说明问题并解决方案。
+}
+
+\textbf{运行结果：}
+\begin{verbatim}
+SPIM Version 6.5 of January 4, 2003
+Copyright 1990-2003 by James R. Larus (larus@cs.wisc.edu).
+All Rights Reserved.
+See the file README for a full copyright notice.
+Loaded: ../lib/trap.handler
+=== Queue Tests Start ===
+
+1) 初始为空检查
+Empty: Yes
+
+2) 入队 1..5
+---- front of Queue ---- 
+1
+2
+3
+4
+5
+---- rear of Queue ----
+
+3) 出队两次并打印返回值
+1
+2
+打印剩余元素:
+---- front of Queue ---- 
+3
+4
+5
+---- rear of Queue ----
+
+4) 交错入队/出队 (enqueue A,B; dequeue; enqueue C)
+---- front of Queue ---- 
+3
+4
+5
+A
+B
+---- rear of Queue ----
+Dequeued Int: 3
+---- front of Queue ---- 
+4
+5
+A
+B
+C
+---- rear of Queue ----
+
+5) 混合类型与不可打印对象
+---- front of Queue ---- 
+4
+5
+A
+B
+C
+end
+999
+Unprintable Object
+---- rear of Queue ----
+
+6) 批量入队 10..1
+---- front of Queue ---- 
+4
+5
+A
+B
+C
+end
+999
+Unprintable Object
+10
+9
+8
+7
+6
+5
+4
+3
+2
+1
+---- rear of Queue ----
+
+=== Queue Tests End ===
+COOL program successfully executed
+\end{verbatim}
+
+\textbf{测试结论：}
+\textcolor{red}{%
+% TODO: 总结集成测试结果，说明词法分析器与编译器其他部分配合正常。
+}
+
+词法分析器成功识别了所有Token，编译器顺利完成了语法分析、语义分析和代码生成，生成的MIPS汇编代码在SPIM模拟器上正确执行，输出了预期结果。这证明词法分析器的实现是正确和完整的。
+
+\section{遇到的问题与解决方案}
+\textcolor{red}{%
+% TODO: （可选，但建议填写）描述你在开发过程中遇到的主要挑战。
+% 例如：
+% 1. 对Flex状态机理解不深导致的问题。
+% 2. 规则优先级问题（关键字 vs 标识符）。
+% 3. C++与Flex的集成问题。
+% 简单说明你是如何解决这些问题的。这能很好地体现你的学习和解决问题的能力。
+}
+\subsubsection{Flex注释块处理逻辑漏洞}
+    初期对多行注释的状态管理逻辑设计不完善，在处理嵌套注释（如/* 外层 /* 内层 */ 剩余 */）时，
+常出现提前退出注释状态或陷入死循环的问题，导致后续代码被误判为注释内容。通过引入COMMENT主状态，
+用计数器记录嵌套层级，只有当计数器归零时才退出注释状态，同时添加对*/不完整情况（如仅出现*或/）的错误捕获，
+确保注释块边界识别准确。
+
+\subsubsection{关键字与标识符匹配冲突}
+    由于 Flex 的最长匹配原则，在定义关键字（如 if、while）和标识符（如以字母开头的任意字符组合）时，若规则顺序不当，会出现标识符被误判为关键字的错误.
+通过将所有关键字规则优先于标识符规则定义，并严格限定关键字为独立完整的符号,避免部分匹配导致的误判。同时补充对关键字与标识符边界模糊情况（如 “if123”）的判断，
+将其正确识别为标识符并记录类型信息，提升了关键字识别的准确性。
+\section{总结}
+通过本次实验，我深入理解了词法分析的理论基础和Flex工具的工作原理。从有限状态自动机的理论出发，理解了Flex如何将正则表达式转换为高效的DFA，如何进行模式匹配和状态转换。在实践中，我成功实现了一个功能完整且健壮的COOL语言词法分析器，特别是掌握了状态管理机制在处理复杂词法结构时的应用。通过完整的集成测试，我验证了词法分析器能够与编译器其他组件正确协作，最终生成可执行的MIPS代码。这次实验让我对编译器前端有了全面而深刻的认识。
+
+\textcolor{red}{%
+% TODO: 根据你的真实感受修改总结。重点总结：
+% 1. 对Flex原理的理解和收获
+% 2. 对有限状态自动机理论的认识
+% 3. 实现过程中的主要挑战和解决方法
+% 4. 对整个编译流程的理解
+}
+    在开发 COOL 词法分析器的过程中，我切实感受到编译原理从理论到实践的跨越难度，也收获了理论指导实践的深刻体验。
+首先，对 Flex 工具的认知不再停留在 “生成词法分析器” 的表层，而是深入理解其核心逻辑：
+Flex 本质是将开发者定义的正则规则（如关键字、运算符）转化为可执行的有限状态自动机，
+但实际编码中，规则的先后顺序、状态切换的时机（如从初始状态进入字符串状态）都需要反复调试，才能避免匹配冲突。
+其次，有限状态自动机理论不再是课本上的抽象模型，在处理 COOL 语言的注释嵌套（如(* 外层 (* 内层 *) 内容 *)）和字符串转义（如"a\"b"）时，
+通过定义独立的COMMENT和STRING状态，有效隔离了不同语法场景，彻底解决了词法分析器因逻辑混杂导致的卡死问题。
+
+    实现过程中的核心挑战集中字符串边界处理易发生错误上. 通过在Flex规则中补充EOF触发的异常处理逻辑、完善错误恢复机制; 借助Flex的-d调试模式,
+逐字符跟踪状态流转过程, 精准定位规则冲突或状态切换遗漏的场景.最终实现了健壮的词法分析器。
+
+    这次实践也让我们对编译流程的连贯性有了更清晰的认知：词法分析作为编译前端的第一步，其输出的 Token 流是语法分析器构建抽象语法树的基础。
+如果词法分析器将class误识别为标识符，或遗漏了字符串的引号，后续语法分析会因无法匹配 COOL 的语法规则而失败。所以每一条 Flex 规则的设计都要考虑对后续阶段的影响。
+未来我们计划进一步学习 COOL 语法分析技术，将词法分析器与语法分析器对接，逐步完善编译器的完整链路。
+
+\appendix
+\section{附录: cool.flex 完整源码}
+\label{sec:appendix_code}
+
+\textcolor{red}{%
+% TODO: 将你完成的cool.flex文件放在与此tex文件相同的目录下。
+% 重新编译后，完整代码会自动包含在这里。
+}
+\textbf{说明：}将完成的 \texttt{cool.flex} 文件放在同一目录下，重新编译即可自动包含完整代码。
+
+\begin{lstlisting}[language=flex, caption={cool.flex完整源码}]
+/*
+ *  The scanner definition for COOL.
+ */
+
+/*
+ *  Stuff enclosed in %{ %} in the first section is copied verbatim to the
+ *  output, so headers and global definitions are placed here to be visible
+ * to the code in the file.  Don't remove anything that was here initially
+ */
+%option noyywrap
+%x COMMENT
+%x STRING
+%{
+#include <cool-parse.h>
+#include <stringtab.h>
+#include <utilities.h>
+
+/* The compiler assumes these identifiers. */
+#define yylval cool_yylval
+#define yylex  cool_yylex
+
+/* Max size of string constants */
+#define MAX_STR_CONST 1025
+#define YY_NO_UNPUT   /* keep g++ happy */
+
+extern FILE *fin; /* we read from this file */
+
+/* define YY_INPUT so we read from the FILE fin:
+ * This change makes it possible to use this scanner in
+ * the Cool compiler.
+ */
+#undef YY_INPUT
+#define YY_INPUT(buf,result,max_size) \
+	if ( (result = fread( (char*)buf, sizeof(char), max_size, fin)) < 0) \
+		YY_FATAL_ERROR( "read() in flex scanner failed");
+
+char string_buf[MAX_STR_CONST]; /* to assemble string constants */
+char *string_buf_ptr;
+
+extern int curr_lineno;
+extern int verbose_flag;
+
+extern YYSTYPE cool_yylval;
+
+/*
+ *  Add Your own definitions here
+ */
+static int comment_level;  /* 自定义全局变量, 用于嵌套注释层数跟踪 */
+
+%}
+
+
+/*
+ * Define names for regular expressions here.
+ * 将重复使用的正则表达式定义为宏, 提升代码可读性.
+ */
+
+DARROW          	=>
+ASSIGN          	<-
+LE			<=
+CLASS			[cc][lL][aA][sS][sS]
+ELSE			[eE][lL][sS][eE]
+FI			[fF][iI]
+IF			[iI][fF]
+IN			[iI][nN]
+INHERITS		[iI][nN][hH][eE][rR][iI][tT][sS]
+LET			[lL][eE][tT]
+LOOP			[lL][oO][oO][pP]
+POOL			[pP][oO][oO][lL]
+THEN			[tT][hH][eE][nN]
+WHILE			[wW][hH][iI][lL][eE]
+CASE			[cC][aA][sS][eE]
+ESAC			[eE][sS][aA][cC]
+OF			[oO][fF]
+NEW			[nN][eE][wW]
+ISVOID			[iI][sS][vV][oO][iI][dD]
+NOT			[nN][oO][tT]
+DIGIT			[0-9]
+BOOL_CONST		(t[rR][uU][eE])|(f[aA][lL][sS][eE])
+TYPEID			[A-Z][a-zA-Z0-9_]*
+OBJECTID		[a-z][a-zA-Z0-9_]*
+WHITE_SPACE		[ \t\f\r\v]+ 
+
+%%
+
+ /*
+  *  Nested comments
+  */
+"--".*			{	 /* 单行注释 */ 	}
+"(*"			{
+				BEGIN(COMMENT); /* 切换至COMMENT状态 */
+				comment_level = 1; /* 嵌套层数设为1 */
+			}
+<COMMENT>"(*"		{ 	comment_level++; 	} /* 嵌套层数加1 */
+<COMMENT>"*)"		{
+				comment_level--;  /* 嵌套层数减1 */
+				if(comment_level == 0) {  /* 若层数为0, 切换回初始状态 */
+					BEGIN(INITIAL);
+				}
+			}
+<COMMENT><<EOF>>	{
+				cool_yylval.error_msg = "EOF in comment";
+				BEGIN(INITIAL);  /* 强制退出COMMENT状态, 避免后续解析异常 */
+				return ERROR;
+			}
+<COMMENT>\n		{	curr_lineno++;		}
+<COMMENT>.		{	/* 忽略注释内容 */	}  /* 注释内普通字符, 直接忽略 */
+"*)"			{
+				cool_yylval.error_msg = "Unmatched *)";
+				return ERROR;
+			}
+
+
+ /*
+  *  The multiple-character operators.
+  */
+{DARROW}		{ 	return (DARROW);	}
+{LE}			{ 	return (LE);		}
+{ASSIGN}		{ 	return (ASSIGN);	}
+
+
+ /*
+  *  Single-character operators
+  */
+"+"			{ 	return '+';		}
+"-"			{ 	return '-';		}
+"*"			{ 	return '*';		}
+"/"			{	return '/'; 		}
+"~"			{ 	return '~'; 		}
+"<"			{ 	return '<'; 		}
+"="			{ 	return '='; 		}
+"."			{ 	return '.'; 		}
+"@"			{ 	return '@'; 		}
+","			{ 	return ','; 		}
+":"			{ 	return ':'; 		}
+";"			{ 	return ';'; 		}
+"("			{ 	return '('; 		}
+")"			{ 	return ')'; 		}
+"{"			{ 	return '{'; 		}
+"}"			{ 	return '}'; 		}
+
+
+
+
+ /*
+  * Keywords are case-insensitive except for the values true and false,
+  * which must begin with a lower-case letter.
+  */
+{CLASS}			{ 	return (CLASS); 	}
+{ELSE}			{ 	return (ELSE); 		}
+{FI}			{ 	return (FI);		}
+{IF}			{ 	return (IF); 		}
+{IN}			{ 	return (IN); 		}
+{INHERITS}		{ 	return (INHERITS); 	}
+{LET}			{ 	return (LET); 		}
+{LOOP}			{ 	return (LOOP); 		}
+{POOL}			{ 	return (POOL); 		}
+{THEN}			{ 	return (THEN); 		}
+{WHILE}			{ 	return (WHILE); 	}
+{CASE}			{ 	return (CASE); 		}
+{ESAC}			{ 	return (ESAC); 		}
+{OF}			{ 	return (OF); 		}
+{NEW}			{ 	return (NEW); 		}
+{ISVOID}		{ 	return (ISVOID); 	}
+{NOT}			{ 	return (NOT); 		}
+t[rR][uU][eE]		{
+				cool_yylval.boolean = 1;
+				return BOOL_CONST;
+			}
+f[aA][lL][sS][eE]	{
+				cool_yylval.boolean = 0;
+				return BOOL_CONST;
+			}
+{TYPEID}		{
+				cool_yylval.symbol = stringtable.add_string(yytext);
+				return (TYPEID);
+			}
+{OBJECTID}		{
+				cool_yylval.symbol = stringtable.add_string(yytext);
+				return (OBJECTID);
+			}
+{DIGIT}+		{
+				cool_yylval.symbol = stringtable.add_string(yytext);
+				return INT_CONST;
+			}
+
+
+ /*
+  *  String constants (C syntax)
+  *  Escape sequence \c is accepted for all characters c. Except for 
+  *  \n \t \b \f, the result is c.
+  *
+  */
+\"			{
+				BEGIN(STRING);    /* 切换至STRING状态 */
+				string_buf_ptr = string_buf;  /* 重置缓冲区指针至起始位置 */
+			}
+<STRING>\"		{
+				BEGIN(INITIAL);  /* 切换至初始状态 */
+				*string_buf_ptr = '\0'; /* 在缓冲区末尾添加字符串终止符 */
+				if(string_buf_ptr - string_buf >= MAX_STR_CONST - 1) {
+					cool_yylval.error_msg = "String constant too long";
+					return ERROR;
+				}
+				cool_yylval.symbol = stringtable.add_string(string_buf);
+				return STR_CONST;
+			}
+<STRING>\n		{
+				curr_lineno++;
+				BEGIN(INITIAL);  /* 强制退出STRING状态, 字符串不允许换行 */
+				cool_yylval.error_msg = "Unterminated string constant";
+				return ERROR;
+			}
+<STRING><<EOF>>		{
+				BEGIN(INITIAL); /* 强制退出STRING状态 */
+				cool_yylval.error_msg = "EOF in string constant";
+				return ERROR;
+			}
+<STRING>\\n		{	*string_buf_ptr++ = '\n';	}
+<STRING>\\t		{	*string_buf_ptr++ = '\t';	}
+<STRING>\\b		{	*string_buf_ptr++ = '\b';	}
+<STRING>\\f		{	*string_buf_ptr++ = '\f';	}
+<STRING>\\.		{	*string_buf_ptr++ = yytext[1];	}
+<STRING>.		{
+				if(yytext[0] == '\0'){
+					cool_yylval.error_msg = "String contains null character.";
+					BEGIN(INITIAL);
+					return ERROR;
+				}
+                /* 检查字符串长度是否超长 */
+				if(string_buf_ptr - string_buf >= MAX_STR_CONST - 1){
+					cool_yylval.error_msg = "String constant too long";
+					BEGIN(INITIAL);
+					return ERROR;
+				}
+				*string_buf_ptr++ = yytext[0];
+			}
+
+
+{WHITE_SPACE}		{	/* 忽略空白字符 */	}
+\n			{	curr_lineno++;		}
+
+
+.			{
+				cool_yylval.error_msg = yytext;
+				return ERROR;
+			}
+
+%%
+
+\end{lstlisting}
+
+\end{document}
